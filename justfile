@@ -13,3 +13,6 @@ fmt:
 
 dev:
     RUST_LOG=info cargo run --release
+
+geoip:
+      curl --fail --location --create-dirs --output geoip/user-country.mmdb https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb

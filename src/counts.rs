@@ -115,6 +115,7 @@ mod tests {
             time: 0,
             cache: "HIT",
             status: 200,
+            ip: None,
             referer,
             path: "/search",
             query,

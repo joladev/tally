@@ -1,4 +1,5 @@
 mod counts;
+mod geoip;
 mod http;
 mod line;
 mod store;
@@ -18,6 +19,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 
 use crate::counts::Counts;
+use crate::geoip::GeoIp;
 use crate::store::{Period, Store};
 use crate::zones::Zones;
 
@@ -49,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
 
     let store = Arc::new(Store::open(&args.data_dir).context("failed to open the store")?);
     let zones = Arc::new(Zones::load(Arc::clone(&store))?);
+    let geoip = GeoIp::load().context("failed to read the country database")?;
     let pending = Arc::new(Pending::default());
     let socket = UdpSocket::bind(args.syslog_bind).await?;
     let public_listener = TcpListener::bind(args.public_bind).await?;
@@ -64,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
     let internal = http::internal_router(Arc::clone(&store), Arc::clone(&zones));
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        result = receive(socket, zones, Arc::clone(&pending)) => result?,
+        result = receive(socket, zones, geoip, Arc::clone(&pending)) => result?,
         result = axum::serve(public_listener, public).into_future() => result?,
         result = axum::serve(internal_listener, internal).into_future() => result?,
         result = flush_regularly(Arc::clone(&store), Arc::clone(&pending)) => result?,
@@ -77,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
 async fn receive(
     socket: UdpSocket,
     zones: Arc<Zones>,
+    geoip: GeoIp,
     pending: Arc<Pending>,
 ) -> anyhow::Result<()> {
     let mut buffer = vec![0; 65_536];
@@ -87,7 +91,7 @@ async fn receive(
             continue;
         };
         // each bunny syslog message is one line
-        let Some(request) = line::parse(line) else {
+        let Some(mut request) = line::parse(line) else {
             tracing::debug!(%line, "not a bunny log line");
             continue;
         };
@@ -99,6 +103,7 @@ async fn receive(
             if !zone.accepts(request.token) || !zone.counts(request.path) {
                 return;
             }
+            request.country = geoip.country(request.country, request.ip);
             let hour = Period::Hour.start(request.time);
             let mut pending = pending.lock().expect("no thread panics holding the lock");
             let counts = pending.entry((request.zone, hour)).or_default();

@@ -10,6 +10,7 @@ pub struct Request<'a> {
     pub time: i64,
     pub cache: &'a str,
     pub status: u16,
+    pub ip: Option<&'a str>,
     pub referer: Option<&'a str>,
     pub path: &'a str,
     pub query: &'a str,
@@ -27,7 +28,7 @@ pub fn parse(line: &str) -> Option<Request<'_>> {
         millis,
         _bytes,
         zone,
-        _ip,
+        ip,
         referer,
         url,
         _edge,
@@ -43,6 +44,7 @@ pub fn parse(line: &str) -> Option<Request<'_>> {
             .as_second(),
         cache,
         status: status.parse().ok()?,
+        ip: present(ip),
         referer: present(referer),
         path,
         query,
@@ -122,6 +124,7 @@ mod tests {
                 time: 1_794_055_865,
                 cache: "HIT",
                 status: 200,
+                ip: Some("192.0.2.0"),
                 referer: Some("https://example.com/"),
                 path: "/search",
                 query: "q=Jay&limit=8",
@@ -139,6 +142,15 @@ mod tests {
         let request = parse(&line).unwrap();
 
         assert_eq!((request.zone, request.token), (5_531_598, None));
+    }
+
+    #[test]
+    fn a_line_without_an_address_has_no_ip() {
+        let line = LINE.replace("192.0.2.0", "-");
+
+        let request = parse(&line).unwrap();
+
+        assert_eq!(request.ip, None);
     }
 
     #[test]
