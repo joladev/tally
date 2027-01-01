@@ -257,7 +257,10 @@ fn zone_stats(app: &App, zone: Zone, range: Range) -> anyhow::Result<Stats> {
     let first = rows
         .first()
         .map_or(Period::Hour.start(now), |(start, _)| *start);
-    let start = if from == 0 { first } else { from };
+    let start = match range {
+        Range::All => first,
+        _ => from,
+    };
     Ok(Stats {
         zone: zone.name,
         period,
