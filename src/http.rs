@@ -91,6 +91,50 @@ struct Stats {
     params: BTreeMap<String, Vec<(String, u64)>>,
 }
 
+#[derive(Serialize)]
+struct PublicStats {
+    zone: String,
+    period: Period,
+    series: Vec<(i64, u64)>,
+    requests: u64,
+    statuses: BTreeMap<String, u64>,
+    cache: BTreeMap<String, u64>,
+    countries: BTreeMap<String, u64>,
+    clients: Vec<(String, u64)>,
+    referrers: Vec<(String, u64)>,
+    paths: Vec<(String, u64)>,
+}
+
+impl From<Stats> for PublicStats {
+    fn from(stats: Stats) -> PublicStats {
+        let Stats {
+            zone,
+            period,
+            series,
+            requests,
+            statuses,
+            cache,
+            countries,
+            clients,
+            referrers,
+            paths,
+            params: _,
+        } = stats;
+        PublicStats {
+            zone,
+            period,
+            series,
+            requests,
+            statuses,
+            cache,
+            countries,
+            clients,
+            referrers,
+            paths,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct NewZone {
     id: u64,
@@ -142,9 +186,12 @@ async fn stats(
     Path(zone): Path<String>,
     Query(query): Query<StatsQuery>,
 ) -> Response {
-    match app.zones.find(&zone) {
-        Some(zone) => zone_stats(&app, zone, query.range),
-        None => StatusCode::NOT_FOUND.into_response(),
+    let Some(zone) = app.zones.find(&zone) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match zone_stats(&app, zone, query.range) {
+        Ok(stats) => Json(stats).into_response(),
+        Err(err) => failed(&err),
     }
 }
 
@@ -183,25 +230,25 @@ async fn public_stats(
     Path(zone): Path<String>,
     Query(query): Query<StatsQuery>,
 ) -> Response {
-    match app.zones.find(&zone) {
-        Some(zone) if zone.public => {
+    let Some(zone) = app.zones.find(&zone).filter(|zone| zone.public) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match zone_stats(&app, zone, query.range) {
+        Ok(stats) => {
             let headers = [
                 (ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
                 (CACHE_CONTROL, PUBLIC_CACHE),
             ];
-            (headers, zone_stats(&app, zone, query.range)).into_response()
+            (headers, Json(PublicStats::from(stats))).into_response()
         }
-        _ => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => failed(&err),
     }
 }
 
-fn zone_stats(app: &App, zone: Zone, range: Range) -> Response {
+fn zone_stats(app: &App, zone: Zone, range: Range) -> anyhow::Result<Stats> {
     let now = jiff::Timestamp::now().as_second();
     let (period, from) = range.rows(now);
-    let rows = match app.store.rows(zone.id, period, from) {
-        Ok(rows) => rows,
-        Err(err) => return failed(&err),
-    };
+    let rows = app.store.rows(zone.id, period, from)?;
 
     let mut total = Counts::default();
     for (_, row) in &rows {
@@ -211,7 +258,7 @@ fn zone_stats(app: &App, zone: Zone, range: Range) -> Response {
         .first()
         .map_or(Period::Hour.start(now), |(start, _)| *start);
     let start = if from == 0 { first } else { from };
-    Json(Stats {
+    Ok(Stats {
         zone: zone.name,
         period,
         series: series(&rows, period, start, now),
@@ -228,7 +275,6 @@ fn zone_stats(app: &App, zone: Zone, range: Range) -> Response {
             .map(|(name, top)| (name.clone(), shown_params(top)))
             .collect(),
     })
-    .into_response()
 }
 
 fn series(rows: &[(i64, Counts)], period: Period, from: i64, now: i64) -> Vec<(i64, u64)> {

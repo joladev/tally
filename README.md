@@ -41,13 +41,6 @@ For pull zones configured as public, tally will serve `/<zone>/stats.json?range=
      ["/xrpc/app.bsky.actor.searchActorsTypeahead", 3659],
      ["/xrpc/town.cove.actor.searchActorsTypeahead", 359]
    ],
-   "params": {
-     "q": [
-       ["nel", 42],
-       ["jola.dev", 10],
-       ["oyster.", 6]
-     ]
-   }
  }
 ```
 
