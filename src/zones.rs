@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard};
 
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ pub enum SaveError {
 }
 
 pub struct Zones {
-    store: Arc<Store>,
+    store: Mutex<Arc<Store>>,
     saved: RwLock<HashMap<u64, Zone>>,
 }
 
@@ -44,7 +44,7 @@ impl Zones {
         let saved = store.zones_saved()?;
         let saved = saved.into_iter().map(|zone| (zone.id, zone)).collect();
         Ok(Zones {
-            store,
+            store: Mutex::new(store),
             saved: RwLock::new(saved),
         })
     }
@@ -64,13 +64,18 @@ impl Zones {
     }
 
     pub fn add(&self, zone: Zone) -> Result<(), SaveError> {
+        let store = self.store();
         if self.with(zone.id, |existing| existing.is_some()) {
             return Err(SaveError::Invalid(format!("zone {} exists", zone.id)));
         }
-        self.save(zone)
+        self.write(&store, zone)
     }
 
     pub fn save(&self, zone: Zone) -> Result<(), SaveError> {
+        self.write(&self.store(), zone)
+    }
+
+    fn write(&self, store: &Store, zone: Zone) -> Result<(), SaveError> {
         let name = &zone.name;
         let allowed = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
         if name.is_empty() || !name.chars().all(allowed) {
@@ -79,19 +84,25 @@ impl Zones {
         if zone.token.is_empty() {
             return Err(SaveError::Invalid("a token is required".to_owned()));
         }
-        let mut saved = self
-            .saved
-            .write()
-            .expect("no thread panics holding the lock");
-        if saved
+        if self
+            .read()
             .values()
             .any(|other| other.id != zone.id && other.name == *name)
         {
             return Err(SaveError::Invalid(format!("{name} is taken")));
         }
-        self.store.save_zone(&zone).map_err(SaveError::Failed)?;
-        saved.insert(zone.id, zone);
+        store.save_zone(&zone).map_err(SaveError::Failed)?;
+        self.saved
+            .write()
+            .expect("no thread panics holding the lock")
+            .insert(zone.id, zone);
         Ok(())
+    }
+
+    fn store(&self) -> MutexGuard<'_, Arc<Store>> {
+        self.store
+            .lock()
+            .expect("no thread panics holding the lock")
     }
 
     fn read(&self) -> RwLockReadGuard<'_, HashMap<u64, Zone>> {
