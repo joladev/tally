@@ -189,7 +189,7 @@ async fn stats(
     let Some(zone) = app.zones.find(&zone) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match zone_stats(&app, zone, query.range) {
+    match zone_stats(app.store, zone, query.range).await {
         Ok(stats) => Json(stats).into_response(),
         Err(err) => failed(&err),
     }
@@ -233,7 +233,7 @@ async fn public_stats(
     let Some(zone) = app.zones.find(&zone).filter(|zone| zone.public) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match zone_stats(&app, zone, query.range) {
+    match zone_stats(app.store, zone, query.range).await {
         Ok(stats) => {
             let headers = [
                 (ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
@@ -245,10 +245,14 @@ async fn public_stats(
     }
 }
 
-fn zone_stats(app: &App, zone: Zone, range: Range) -> anyhow::Result<Stats> {
+async fn zone_stats(store: Arc<Store>, zone: Zone, range: Range) -> anyhow::Result<Stats> {
+    tokio::task::spawn_blocking(move || read_stats(&store, zone, range)).await?
+}
+
+fn read_stats(store: &Store, zone: Zone, range: Range) -> anyhow::Result<Stats> {
     let now = jiff::Timestamp::now().as_second();
     let (period, from) = range.rows(now);
-    let rows = app.store.rows(zone.id, period, from)?;
+    let rows = store.rows(zone.id, period, from)?;
 
     let mut total = Counts::default();
     for (_, row) in &rows {
