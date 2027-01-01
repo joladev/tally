@@ -52,12 +52,18 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     let store = Arc::new(Store::open(&args.data_dir).context("failed to open the store")?);
-    let zones = Arc::new(Zones::load(Arc::clone(&store))?);
+    let zones = Arc::new(Zones::load(Arc::clone(&store)).context("failed to load the zones")?);
     let geoip = GeoIp::load().context("failed to read the country database")?;
     let pending = Arc::new(Pending::default());
-    let socket = UdpSocket::bind(args.syslog_bind).await?;
-    let public_listener = TcpListener::bind(args.public_bind).await?;
-    let internal_listener = TcpListener::bind(args.internal_bind).await?;
+    let socket = UdpSocket::bind(args.syslog_bind)
+        .await
+        .with_context(|| format!("failed to bind syslog to {}", args.syslog_bind))?;
+    let public_listener = TcpListener::bind(args.public_bind)
+        .await
+        .with_context(|| format!("failed to bind public to {}", args.public_bind))?;
+    let internal_listener = TcpListener::bind(args.internal_bind)
+        .await
+        .with_context(|| format!("failed to bind internal to {}", args.internal_bind))?;
     tracing::info!(
         syslog = %args.syslog_bind,
         public = %args.public_bind,
