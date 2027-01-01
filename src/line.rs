@@ -4,6 +4,9 @@ const HEADER_FIELDS: usize = 6;
 
 const BOM: char = '\u{feff}';
 
+const MAX_SECONDS_IN_PAST: i64 = 86_400;
+const MAX_SECONDS_IN_FUTURE: i64 = 3_600;
+
 #[derive(Debug, PartialEq)]
 pub struct Request<'a> {
     pub zone: u64,
@@ -17,6 +20,12 @@ pub struct Request<'a> {
     pub user_agent: Option<&'a str>,
     pub country: &'a str,
     pub token: Option<&'a str>,
+}
+
+impl Request<'_> {
+    pub fn is_recent(&self, now: i64) -> bool {
+        (now - MAX_SECONDS_IN_PAST..=now + MAX_SECONDS_IN_FUTURE).contains(&self.time)
+    }
 }
 
 pub fn parse(line: &str) -> Option<Request<'_>> {
@@ -151,6 +160,16 @@ mod tests {
         let request = parse(&line).unwrap();
 
         assert_eq!(request.ip, None);
+    }
+
+    #[test]
+    fn only_times_near_now_are_recent() {
+        let request = parse(LINE).unwrap();
+
+        assert!(request.is_recent(request.time + MAX_SECONDS_IN_PAST));
+        assert!(!request.is_recent(request.time + MAX_SECONDS_IN_PAST + 1));
+        assert!(request.is_recent(request.time - MAX_SECONDS_IN_FUTURE));
+        assert!(!request.is_recent(request.time - MAX_SECONDS_IN_FUTURE - 1));
     }
 
     #[test]

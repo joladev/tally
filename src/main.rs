@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use clap::Parser;
+use jiff::Timestamp;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
@@ -113,6 +114,14 @@ async fn receive(
                 return;
             };
             if !zone.accepts(request.token) || !zone.counts(request.path) {
+                return;
+            }
+            if !request.is_recent(Timestamp::now().as_second()) {
+                tracing::warn!(
+                    zone = request.zone,
+                    time = request.time,
+                    "dropped a line dated too far from now"
+                );
                 return;
             }
             request.country = geoip.country(request.country, request.ip);
