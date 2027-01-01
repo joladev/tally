@@ -16,6 +16,7 @@ use anyhow::Context as _;
 use clap::Parser;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
 
 use crate::counts::Counts;
@@ -66,15 +67,26 @@ async fn main() -> anyhow::Result<()> {
     let public = http::public_router(Arc::clone(&store), Arc::clone(&zones));
     let internal = http::internal_router(Arc::clone(&store), Arc::clone(&zones));
     let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
-        result = receive(socket, zones, geoip, Arc::clone(&pending)) => result?,
-        result = axum::serve(public_listener, public).into_future() => result?,
-        result = axum::serve(internal_listener, internal).into_future() => result?,
-        result = flush_regularly(Arc::clone(&store), Arc::clone(&pending)) => result?,
-        _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
+    let stop = Arc::new(Notify::new());
+    let mut flusher = tokio::spawn(flush_until_stopped(
+        store,
+        Arc::clone(&pending),
+        Arc::clone(&stop),
+    ));
+    let result = tokio::select! {
+        result = receive(socket, zones, geoip, pending) => result,
+        result = axum::serve(public_listener, public).into_future() => result.map_err(Into::into),
+        result = axum::serve(internal_listener, internal).into_future() => result.map_err(Into::into),
+        result = &mut flusher => return result?,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+        _ = terminate.recv() => Ok(()),
+    };
+    if let Err(err) = &result {
+        tracing::error!("stopping: {err:#}");
     }
-    flush(store, pending).await
+    stop.notify_one();
+    flusher.await??;
+    result
 }
 
 async fn receive(
@@ -112,11 +124,21 @@ async fn receive(
     }
 }
 
-async fn flush_regularly(store: Arc<Store>, pending: Arc<Pending>) -> anyhow::Result<()> {
+async fn flush_until_stopped(
+    store: Arc<Store>,
+    pending: Arc<Pending>,
+    stop: Arc<Notify>,
+) -> anyhow::Result<()> {
     let mut interval = tokio::time::interval(FLUSH_INTERVAL);
     loop {
-        interval.tick().await;
+        let stopped = tokio::select! {
+            _ = interval.tick() => false,
+            () = stop.notified() => true,
+        };
         flush(Arc::clone(&store), Arc::clone(&pending)).await?;
+        if stopped {
+            return Ok(());
+        }
     }
 }
 
