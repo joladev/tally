@@ -15,9 +15,9 @@ const SECONDS_PER_DAY: i64 = 86_400;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Period {
-    Hour,
-    Day,
-    Month,
+    Hour = 0,
+    Day = 1,
+    Month = 2,
 }
 
 impl Period {
