@@ -2,7 +2,7 @@ use rustc_hash::FxHashMap;
 
 use serde::{Deserialize, Serialize};
 
-const CAPACITY: usize = 100;
+pub const CAPACITY: usize = 100;
 const MAX_VALUE_LENGTH: usize = 256;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

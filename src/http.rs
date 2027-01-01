@@ -256,7 +256,7 @@ fn shown_params(top: &Top) -> Vec<(String, u64)> {
     let ranked = top.ranked();
     let common: Vec<_> = ranked
         .iter()
-        .filter(|(_, count)| count.count >= MIN_SHOWN_PARAM_COUNT)
+        .filter(|(_, count)| count.count - count.error >= MIN_SHOWN_PARAM_COUNT)
         .collect();
     let complete = common.iter().filter(|(value, _)| {
         !common
@@ -283,6 +283,7 @@ fn failed(err: &anyhow::Error) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::top::CAPACITY;
 
     #[test]
     fn shown_params_leave_out_rare_values_and_unfinished_words() {
@@ -299,5 +300,20 @@ mod tests {
             .collect();
 
         assert_eq!(shown, ["jay", "paul"]);
+    }
+
+    #[test]
+    fn shown_params_leave_out_rare_values_when_every_counter_is_in_use() {
+        let mut top = Top::default();
+        for i in 0..CAPACITY {
+            for _ in 0..6 {
+                top.add(&format!("common{i}"));
+            }
+        }
+        top.add("private");
+
+        let shown = shown_params(&top);
+
+        assert!(shown.iter().all(|(value, _)| value != "private"));
     }
 }
