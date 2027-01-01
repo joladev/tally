@@ -138,6 +138,24 @@ mod tests {
     }
 
     #[test]
+    fn merging_full_lists_keeps_true_counts_in_range() {
+        let (mut first, mut second) = (Top::default(), Top::default());
+        let mut exact: FxHashMap<String, u64> = FxHashMap::default();
+        for i in 0..10_000 {
+            let value = (i % (i % 300 + 1)).to_string();
+            let top = if i < 5_000 { &mut first } else { &mut second };
+            top.add(&value);
+            *exact.entry(value).or_default() += 1;
+        }
+
+        first.merge(&second);
+
+        for (value, count) in first.ranked() {
+            assert!((count.count - count.error..=count.count).contains(&exact[value]));
+        }
+    }
+
+    #[test]
     fn cuts_long_values() {
         let mut top = Top::default();
 
